@@ -237,6 +237,14 @@ def test_upload_errors(client, settings, upload, status, message):
     assert message in resp.json()["detail"]
 
 
+def test_huge_upload_is_refused_before_reading_it(client, settings):
+    settings.max_files, settings.max_upload_bytes = 1, 10
+    big = b"x" * 200_000
+    resp = client.post("/api/files", files=[("files", ("a.txt", big, "text/plain"))])
+    assert resp.status_code == 413
+    assert resp.json() == {"detail": "The upload is too large."}
+
+
 def test_upload_too_many_files(client, settings):
     settings.max_files = 1
     files = [("files", (f"{i}.txt", b"x", "text/plain")) for i in range(2)]

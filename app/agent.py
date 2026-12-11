@@ -86,7 +86,7 @@ async def run_agent(
     )
     for step in range(steps):
         final = step == steps - 1
-        if final and step > 0:
+        if final and step > 0 and messages[-1]["role"] != "user":
             messages.append({"role": "user", "content": AGENT_REPORT_NOW})
         resp = await llm.chat(
             messages,

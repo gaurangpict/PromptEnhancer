@@ -1,0 +1,25 @@
+month,region,product,units,revenue_eur
+2025-01,North,Basic plan,120,3600
+2025-01,North,Pro plan,40,4000
+2025-01,South,Basic plan,95,2850
+2025-01,South,Pro plan,22,2200
+2025-02,North,Basic plan,118,3540
+2025-02,North,Pro plan,44,4400
+2025-02,South,Basic plan,101,3030
+2025-02,South,Pro plan,25,2500
+2025-03,North,Basic plan,125,3750
+2025-03,North,Pro plan,47,4700
+2025-03,South,Basic plan,99,2970
+2025-03,South,Pro plan,24,2400
+2025-04,North,Basic plan,110,3300
+2025-04,North,Pro plan,61,6100
+2025-04,South,Basic plan,80,2400
+2025-04,South,Pro plan,23,2300
+2025-05,North,Basic plan,104,3120
+2025-05,North,Pro plan,70,7000
+2025-05,South,Basic plan,72,2160
+2025-05,South,Pro plan,21,2100
+2025-06,North,Basic plan,101,3030
+2025-06,North,Pro plan,78,7800
+2025-06,South,Basic plan,66,1980
+2025-06,South,Pro plan,20,2000

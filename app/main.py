@@ -69,6 +69,22 @@ async def _llm_error(_: Request, exc: LLMError) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": str(exc)})
 
 
+@app.middleware("http")
+async def _refuse_huge_uploads(request: Request, call_next):
+    """Refuse an oversized upload before its body is read; endpoints only run
+    after the whole multipart body has been received."""
+    if request.url.path == "/api/files":
+        settings = app.dependency_overrides.get(get_settings, get_settings)()
+        limit = settings.max_files * settings.max_upload_bytes + 100_000  # + form overhead
+        try:
+            declared = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > limit:
+            return JSONResponse(status_code=413, content={"detail": "The upload is too large."})
+    return await call_next(request)
+
+
 # --- Input limits -----------------------------------------------------------------------
 
 

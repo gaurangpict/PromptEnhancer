@@ -226,6 +226,20 @@ def test_placeholders_in_the_users_prompt_must_survive_too():
     assert "[name]" in problems[0]
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Dear [name], see you on [start date].", ["[name]", "[start date]"]),
+        ("[Company] is hiring", ["[Company]"]),
+        ("दोस्त के नाम के लिए [नाम] लिखो।", ["[नाम]"]),
+        ("why does arr[i] fail? and d['key'] or f(x)[0]?", []),
+        ("see [the docs](https://example.com)", []),
+    ],
+)
+def test_what_counts_as_a_placeholder(text, expected):
+    assert placeholders(text) == expected
+
+
 def test_placeholders_are_found_once_each():
     assert placeholders("[a] and [b], then [a] again; [] and [x\ny] are not") == ["[a]", "[b]"]
 

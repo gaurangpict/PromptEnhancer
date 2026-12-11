@@ -21,10 +21,10 @@ We never guess silently.
 ## Pipeline
 
 ```
-user prompt
+user prompt (+ reference files, see reference-files.md)
    │
    ▼
-1. UNDERSTAND   task type + facts the prompt already states ("known")
+1. UNDERSTAND   task type + facts the prompt and files already state ("known")
 2. FIND GAPS    per-task checklist + prompt-specific gaps,
                 each scored: impact (1-5), confidence (1-5)
 3. DECISIONS    each gap becomes a question with options,
@@ -32,6 +32,7 @@ user prompt
    ── steps 1-3 are one LLM call ──
 4. CHECK        code rejects badly-formed decisions
 5. SELECT       code decides ask / assume / ignore, and ranks the questions
+6. BUILT-IN     code adds the "skip filler" assumption (see below)
 ```
 
 The **LLM gives the scores; code makes the decisions.** That keeps behaviour
@@ -56,6 +57,23 @@ everything else                     → assume  (default option, shown to user)
 At most `MAX_QUESTIONS` (default 5) are asked. Extra "ask" gaps become
 assumptions. All numbers live in `app/config.py` and can be set from `.env`.
 
+## Built-in assumption: skip filler
+
+Every analysis also gets one assumption added by code, not by the model:
+"Skip filler around the answer (preamble, recap, offers to help)?", default
+**Yes**. Filler around the answer is the main reason answers are long, so it is
+cut by default, but as a visible assumption the user can flip, never a hidden
+rule. If the model already returned a gap with the id `no_filler`, that one is
+used instead. Details: [enhance-design.md](enhance-design.md).
+
+## Reference files
+
+When the user attaches files, their content (whole if short, otherwise the
+parts the file agent picked) is given to the model inside `<reference_files>`.
+Facts in the files count as **known**: never ask what a file already answers
+("Which columns does the data have?" when the CSV is attached). See
+[reference-files.md](reference-files.md).
+
 ## Checklists per task type
 
 These make coverage consistent. The model also adds gaps specific to the
@@ -77,7 +95,10 @@ prompt.
 | `choice` | several distinct values (length, format) | 3 or 4 |
 
 The UI always adds a **"Doesn't matter"** answer. It means "leave this open":
-the enhancer adds no instruction for it, instead of inventing one.
+the enhancer adds no instruction for it, instead of inventing one. A question
+the user skips is treated the same way: the model's `default` is never used
+silently for an asked question. Asked questions also offer **"Type my own"**;
+the typed text goes to the enhancer as the user's own words.
 
 Why `either` exists: a yes/no question built around one guess ("Is it for
 beginners?") leads the user towards that guess, and a "No" tells us nothing

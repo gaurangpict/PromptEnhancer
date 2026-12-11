@@ -18,7 +18,9 @@ from app.prompts import enhance_messages
 from app.schemas import Answer, EnhanceResponse, Excerpt, FileContext, RefFile
 
 REFERENCE_HEADING = "Reference material"
-PLACEHOLDER = re.compile(r"\[[^\[\]\n]{1,40}\]")
+# A blank to fill in, like [start date] or [नाम]. Not code (arr[i], d["key"]),
+# which follows a name, and not a Markdown link ([text](url)).
+PLACEHOLDER = re.compile(r"(?<![\w\]\)])\[[^\[\]\n]{1,40}\](?!\()")
 # A prompt this much longer than everything it is built from is probably an
 # answer to the prompt, or has the file excerpts copied in.
 MAX_GROWTH = 2.0

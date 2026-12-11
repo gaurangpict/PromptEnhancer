@@ -1,0 +1,23 @@
+PRIYA SHARMA
+Pune, India · priya.sharma@example.com
+
+SUMMARY
+Software developer with 4 years of experience. Worked on web apps and some backend stuff.
+
+EXPERIENCE
+Software Developer, Finlytics Pvt Ltd, Pune (2022 - present)
+- Worked on the payments API in Java and Spring Boot
+- Did code reviews
+- Helped with moving services to AWS
+- Fixed bugs reported by customers
+
+Junior Developer, WebNest Solutions, Pune (2020 - 2022)
+- Made web pages with React
+- Wrote some REST APIs in Node.js
+- Was responsible for testing
+
+EDUCATION
+B.E. Computer Engineering, Pune Institute of Computer Technology (2020)
+
+SKILLS
+Java, Spring Boot, Node.js, React, SQL, AWS, Git, Docker

@@ -3,16 +3,20 @@
     python -m evals.run_questions --tag baseline
     python -m evals.run_questions --tag baseline --only email-leave,blog-ai
 
-Needs NVIDIA_API_KEY. Uses about 2 LLM calls per case (analysis + judge), so a
-full run uses ~30 calls of the free quota. Results go to evals/results/<tag>.json;
-compare two runs by comparing their "summary" sections.
+Needs NVIDIA_API_KEY. Uses about 2 LLM calls per case (analysis + judge), plus a
+few for the file agent in cases with long files, so a full run uses ~40 calls of
+the free quota. Results go to evals/results/<tag>.json; compare two runs by
+comparing their "summary" sections.
 
 What is measured (see docs/question-design.md):
 - code checks: question count in the expected range, words per question, and
   how many decisions the code checks had to drop or demote ("issues")
 - LLM judge: coverage of the expected gaps, questions about things the prompt
-  already states, and the phrasing rules a regex can't check (one idea per
-  question, neutral, specific to the prompt, same language as the prompt)
+  (or an attached file) already states, and the phrasing rules a regex can't
+  check (one idea per question, neutral, specific to the prompt, same language
+  as the prompt)
+
+Cases may attach reference files from evals/files/ ("files": [...]).
 """
 
 import argparse
@@ -20,8 +24,6 @@ import asyncio
 import json
 import statistics
 import time
-from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -29,10 +31,9 @@ from pydantic import BaseModel
 from app.analyzer import Analysis, analyze
 from app.config import Settings, get_settings
 from app.llm import LLMClient, LLMError, NIMClient, complete_json
+from evals.common import HERE, fmt, load_files, load_jsonl, mean, save_results
 
-HERE = Path(__file__).parent
 DATASET = HERE / "questions.jsonl"
-RESULTS = HERE / "results"
 
 
 # --- Judge ------------------------------------------------------------------------
@@ -75,9 +76,15 @@ def judge_messages(case: dict[str, Any], result: Analysis) -> list[dict[str, str
         for d in result.assumptions
     ]
     expect = case["expect"]
+    files = case.get("files", [])
+    attached = (
+        f"\n\nThe user also attached these files; what is in them counts as stated: {', '.join(files)}"
+        if files
+        else ""
+    )
     user = f"""<user_prompt>
 {case["prompt"]}
-</user_prompt>
+</user_prompt>{attached}
 
 <questions>
 {json.dumps(questions, ensure_ascii=False, indent=1)}
@@ -113,8 +120,7 @@ Return JSON in this shape, one entry per expected gap, stated fact and question,
 
 
 def load_cases(only: set[str] | None = None) -> list[dict[str, Any]]:
-    cases = [json.loads(line) for line in DATASET.read_text().splitlines() if line.strip()]
-    return [c for c in cases if not only or c["id"] in only]
+    return load_jsonl(DATASET, only)
 
 
 async def run_case(
@@ -123,7 +129,8 @@ async def run_case(
     row: dict[str, Any] = {"id": case["id"]}
     start = time.perf_counter()
     try:
-        result = await analyze(case["prompt"], llm, settings)
+        files = load_files(case.get("files", []))
+        result = await analyze(case["prompt"], llm, settings, files=files)
     except LLMError as e:
         return {**row, "error": str(e)}
     row["seconds"] = round(time.perf_counter() - start, 2)
@@ -134,6 +141,7 @@ async def run_case(
         questions=[d.question for d in result.questions],
         assumptions=[d.options[d.default].effect for d in result.assumptions],
         issues=result.issues,
+        file_trace=result.trace,
         n_questions=n,
         count_ok=low <= n <= high,
         avg_words=round(statistics.mean(len(d.question.split()) for d in result.questions), 1)
@@ -171,11 +179,6 @@ async def run_case(
     return row
 
 
-def _mean(values: list[float | None]) -> float | None:
-    present = [v for v in values if v is not None]
-    return round(statistics.mean(present), 2) if present else None
-
-
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     ok = [r for r in rows if "error" not in r]
     judged = [r for r in ok if "judge_error" not in r]
@@ -183,22 +186,19 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "cases": len(rows),
         "errors": len(rows) - len(ok),
         "judge_errors": len(ok) - len(judged),
-        "count_in_range": _mean([float(r["count_ok"]) for r in ok]),
-        "avg_questions": _mean([r["n_questions"] for r in ok]),
-        "avg_words_per_question": _mean([r["avg_words"] for r in ok if r["n_questions"]]),
-        "gap_coverage": _mean([r["coverage"] for r in judged]),
+        "count_in_range": mean([float(r["count_ok"]) for r in ok]),
+        "avg_questions": mean([r["n_questions"] for r in ok]),
+        "avg_words_per_question": mean([r["avg_words"] for r in ok if r["n_questions"]]),
+        "gap_coverage": mean([r["coverage"] for r in judged]),
         "redundant_questions": sum(len(r["redundant"]) for r in judged),
-        "rule_pass_rate": _mean([r["rules_ok"] for r in judged]),
+        "rule_pass_rate": mean([r["rules_ok"] for r in judged]),
         "code_check_issues": sum(len(r["issues"]) for r in ok),
-        "avg_seconds": _mean([r["seconds"] for r in ok]),
+        "avg_seconds": mean([r["seconds"] for r in ok]),
         "total_tokens": sum(r["tokens"] for r in ok),
     }
 
 
 def print_report(rows: list[dict[str, Any]], summary: dict[str, Any]) -> None:
-    def fmt(v: Any) -> str:
-        return "-" if v is None else str(v)
-
     print(f"{'case':<22}{'q':>3} {'range':>6}{'cover':>7}{'redund':>7}{'rules':>7}{'issues':>7}")
     for r in rows:
         if "error" in r:
@@ -232,30 +232,16 @@ async def main() -> None:
     summary = summarize(rows)
     print_report(rows, summary)
 
-    RESULTS.mkdir(exist_ok=True)
-    out = RESULTS / f"{args.tag}.json"
-    out.write_text(
-        json.dumps(
-            {
-                "tag": args.tag,
-                "time": datetime.now(UTC).isoformat(timespec="seconds"),
-                "settings": settings.model_dump(
-                    include={
-                        "question_model",
-                        "judge_model",
-                        "max_questions",
-                        "ask_min_impact",
-                        "ask_max_confidence",
-                        "ignore_max_impact",
-                    }
-                ),
-                "summary": summary,
-                "cases": rows,
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-    )
+    fields = {
+        "question_model",
+        "agent_model",
+        "judge_model",
+        "max_questions",
+        "ask_min_impact",
+        "ask_max_confidence",
+        "ignore_max_impact",
+    }
+    out = save_results(args.tag, settings, fields, summary, rows)
     print(f"\nsaved {out}")
 
 

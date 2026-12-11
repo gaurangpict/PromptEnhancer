@@ -1,6 +1,6 @@
 [project]
 name = "promptenhancer"
-version = "0.1.0"
+version = "0.2.0"
 description = "Asks a few one-tap questions, then turns a rough prompt into a precise one."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -49,3 +49,4 @@ select = ["E", "F", "I", "UP", "B"]
 # Prompt text: long lines are part of what the model reads.
 "app/prompts.py" = ["E501"]
 "evals/run_questions.py" = ["E501"]
+"evals/run_enhance.py" = ["E501"]
