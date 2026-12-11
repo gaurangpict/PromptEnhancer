@@ -3,7 +3,7 @@ plus helpers for getting reliable JSON out of a model.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol, TypeVar
 
 import httpx2
@@ -51,21 +51,48 @@ class Usage:
         self.completion_tokens += other.completion_tokens
 
 
+# A chat message in the OpenAI format. Mostly {"role", "content"}; assistant
+# messages that call tools also carry "tool_calls", and tool results carry
+# "tool_call_id".
+Message = dict[str, Any]
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: str  # JSON text, exactly as the model wrote it (may be invalid)
+
+
 @dataclass
 class LLMResponse:
     text: str
     usage: Usage
+    tool_calls: list[ToolCall] = field(default_factory=list)
 
 
 class LLMClient(Protocol):
     async def chat(
         self,
-        messages: list[dict[str, str]],
+        messages: list[Message],
         *,
         model: str,
         temperature: float = 0.2,
         max_tokens: int = 2048,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
     ) -> LLMResponse: ...
+
+
+def assistant_message(resp: LLMResponse) -> Message:
+    """The model's reply as a message to put back into the history."""
+    msg: Message = {"role": "assistant", "content": resp.text}
+    if resp.tool_calls:
+        msg["tool_calls"] = [
+            {"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}}
+            for c in resp.tool_calls
+        ]
+    return msg
 
 
 class NIMClient:
@@ -94,18 +121,26 @@ class NIMClient:
 
     async def chat(
         self,
-        messages: list[dict[str, str]],
+        messages: list[Message],
         *,
         model: str,
         temperature: float = 0.2,
         max_tokens: int = 2048,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
     ) -> LLMResponse:
+        extra: dict[str, Any] = {}
+        if tools:
+            extra["tools"] = tools
+            if tool_choice:
+                extra["tool_choice"] = tool_choice
         try:
             resp = await self._client.chat.completions.create(
                 model=model,
                 messages=messages,  # type: ignore[arg-type]
                 temperature=temperature,
                 max_tokens=max_tokens,
+                **extra,
             )
         except openai.RateLimitError as e:
             raise LLMRateLimitError(
@@ -118,19 +153,33 @@ class NIMClient:
                 f"Model '{model}' was not found on NVIDIA NIM. "
                 "Check the model name on build.nvidia.com."
             ) from e
+        except (openai.BadRequestError, openai.UnprocessableEntityError) as e:
+            # Our inputs are size-checked, so this usually means the model does
+            # not support something we asked for (such as tool calling).
+            raise LLMConfigError(
+                f"NVIDIA NIM rejected the request to model '{model}'. "
+                "The model may not support this feature; try another model on build.nvidia.com."
+            ) from e
         except (openai.APIConnectionError, openai.APIStatusError) as e:
             # APIConnectionError also covers timeouts.
             raise LLMUnavailableError(
                 "NVIDIA NIM is not responding right now. Please try again shortly."
             ) from e
 
-        text = resp.choices[0].message.content if resp.choices else None
+        message = resp.choices[0].message if resp.choices else None
         usage = Usage(
             calls=1,
             prompt_tokens=resp.usage.prompt_tokens if resp.usage else 0,
             completion_tokens=resp.usage.completion_tokens if resp.usage else 0,
         )
-        return LLMResponse(text=text or "", usage=usage)
+        tool_calls = [
+            ToolCall(id=c.id, name=c.function.name, arguments=c.function.arguments or "{}")
+            for c in ((message.tool_calls or []) if message else [])
+            if c.type == "function"
+        ]
+        return LLMResponse(
+            text=(message.content if message else None) or "", usage=usage, tool_calls=tool_calls
+        )
 
 
 # --- JSON helpers ---------------------------------------------------------------
@@ -153,7 +202,7 @@ def parse_json_object(text: str) -> dict[str, Any]:
     return obj
 
 
-def _describe_error(e: Exception) -> str:
+def describe_error(e: Exception) -> str:
     if isinstance(e, ValidationError):
         parts = [
             f"{'.'.join(str(p) for p in err['loc']) or 'root'}: {err['msg']}"
@@ -165,7 +214,7 @@ def _describe_error(e: Exception) -> str:
 
 async def complete_json(
     llm: LLMClient,
-    messages: list[dict[str, str]],
+    messages: list[Message],
     schema: type[T],
     *,
     model: str,
@@ -188,7 +237,7 @@ async def complete_json(
                 {"role": "assistant", "content": resp.text},
                 {
                     "role": "user",
-                    "content": f"Your reply was not valid ({_describe_error(e)}). "
+                    "content": f"Your reply was not valid ({describe_error(e)}). "
                     "Reply again with only the corrected JSON object.",
                 },
             ]

@@ -1,32 +1,62 @@
 """A scripted stand-in for the LLM, so tests run offline and give the same result every time."""
 
+import copy
 import json
 from typing import Any
 
-from app.llm import LLMResponse, Usage
+from app.llm import LLMResponse, Message, ToolCall, Usage
+
+
+class ToolCalls(list):
+    """A scripted reply in which the model calls tools instead of answering."""
+
+
+def tool_calls(*calls: tuple[str, dict[str, Any] | str]) -> ToolCalls:
+    """tool_calls(("search_files", {"query": "orders"}), ...). Pass the arguments
+    as a string to send them exactly as written (e.g. broken JSON)."""
+    return ToolCalls(
+        ToolCall(id=f"call_{i}", name=name, arguments=a if isinstance(a, str) else json.dumps(a))
+        for i, (name, a) in enumerate(calls)
+    )
+
+
+Reply = str | dict[str, Any] | Exception | ToolCalls
 
 
 class FakeLLM:
-    def __init__(self, *replies: str | dict[str, Any] | Exception) -> None:
+    def __init__(self, *replies: Reply) -> None:
         self._replies = list(replies)
         self.calls: list[dict[str, Any]] = []
 
     async def chat(
         self,
-        messages: list[dict[str, str]],
+        messages: list[Message],
         *,
         model: str,
         temperature: float = 0.2,
         max_tokens: int = 2048,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
     ) -> LLMResponse:
-        self.calls.append({"messages": messages, "model": model})
+        self.calls.append(
+            {
+                # A copy: callers keep appending to the same history list.
+                "messages": copy.deepcopy(messages),
+                "model": model,
+                "tools": tools,
+                "tool_choice": tool_choice,
+            }
+        )
         if not self._replies:
             raise AssertionError("FakeLLM ran out of scripted replies")
         reply = self._replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
+        usage = Usage(calls=1, prompt_tokens=100, completion_tokens=50)
+        if isinstance(reply, ToolCalls):
+            return LLMResponse(text="", usage=usage, tool_calls=list(reply))
         text = reply if isinstance(reply, str) else json.dumps(reply)
-        return LLMResponse(text=text, usage=Usage(calls=1, prompt_tokens=100, completion_tokens=50))
+        return LLMResponse(text=text, usage=usage)
 
 
 def gap(

@@ -1,3 +1,5 @@
+import json
+
 import httpx2
 import pytest
 from pydantic import BaseModel
@@ -7,8 +9,12 @@ from app.llm import (
     LLMConfigError,
     LLMOutputError,
     LLMRateLimitError,
+    LLMResponse,
     LLMUnavailableError,
     NIMClient,
+    ToolCall,
+    Usage,
+    assistant_message,
     complete_json,
     parse_json_object,
 )
@@ -119,6 +125,7 @@ async def test_nim_client_returns_text_and_usage():
         (429, LLMRateLimitError),
         (401, LLMConfigError),
         (404, LLMConfigError),
+        (400, LLMConfigError),  # e.g. the model does not support tools
         (500, LLMUnavailableError),
     ],
 )
@@ -134,3 +141,78 @@ async def test_nim_client_maps_connection_errors():
 
     with pytest.raises(LLMUnavailableError):
         await _client(handler).chat([{"role": "user", "content": "hi"}], model="m")
+
+
+def _completion(message: dict) -> dict:
+    return {
+        "id": "1",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "m",
+        "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+        "usage": {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
+    }
+
+
+async def test_nim_client_sends_tools_and_reads_tool_calls():
+    sent = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.update(json.loads(request.content))
+        return httpx2.Response(
+            200,
+            json=_completion(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "read_file", "arguments": '{"file": "a.txt"}'},
+                        }
+                    ],
+                }
+            ),
+        )
+
+    tools = [{"type": "function", "function": {"name": "read_file", "parameters": {}}}]
+    resp = await _client(handler).chat(
+        [{"role": "user", "content": "hi"}], model="m", tools=tools, tool_choice="auto"
+    )
+    assert sent["tools"] == tools
+    assert sent["tool_choice"] == "auto"
+    assert resp.text == ""
+    assert resp.tool_calls == [
+        ToolCall(id="call_1", name="read_file", arguments='{"file": "a.txt"}')
+    ]
+
+
+async def test_nim_client_sends_no_tool_fields_without_tools():
+    sent = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.update(json.loads(request.content))
+        return httpx2.Response(200, json=_completion({"role": "assistant", "content": "ok"}))
+
+    await _client(handler).chat([{"role": "user", "content": "hi"}], model="m", tool_choice="none")
+    assert "tools" not in sent and "tool_choice" not in sent
+
+
+def test_assistant_message_round_trips_tool_calls():
+    resp = LLMResponse(
+        text="", usage=Usage(), tool_calls=[ToolCall(id="c1", name="search_files", arguments="{}")]
+    )
+    assert assistant_message(resp) == {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": "c1",
+                "type": "function",
+                "function": {"name": "search_files", "arguments": "{}"},
+            }
+        ],
+    }
+    plain = LLMResponse(text="hi", usage=Usage())
+    assert assistant_message(plain) == {"role": "assistant", "content": "hi"}

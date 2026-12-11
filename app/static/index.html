@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PromptEnhancer</title>
+  <meta name="description" content="Answer a few one-tap questions and get a precise prompt, so the AI's answer is short and on target.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23116a7b'/%3E%3Cpath d='M9 16h14M16 9v14' stroke='white' stroke-width='3.2' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <h1 class="brand"><span class="brand-mark" aria-hidden="true">+</span> PromptEnhancer</h1>
+      <p class="tagline">A few one-tap questions turn a rough prompt into a precise one, so the answer you get back is short and on target.</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p id="config-banner" class="banner" role="alert" hidden></p>
+
+    <!-- Step 1: the prompt -->
+    <section id="step-prompt" class="card" aria-labelledby="prompt-label">
+      <div class="step-head">
+        <span class="step-num" aria-hidden="true">1</span>
+        <label id="prompt-label" for="prompt" class="step-title">Your prompt</label>
+      </div>
+      <textarea id="prompt" rows="4" maxlength="4000" spellcheck="true"
+                placeholder="e.g. write an email to my boss about leave"></textarea>
+
+      <div id="dropzone" class="dropzone">
+        <button type="button" id="attach-btn" class="btn btn-ghost btn-small">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><path d="M16.5 6.5 8.4 14.6a2 2 0 0 0 2.8 2.8l8.5-8.5a4 4 0 0 0-5.7-5.7l-8.8 8.8a6 6 0 0 0 8.5 8.5l7.4-7.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          Attach reference files
+        </button>
+        <input type="file" id="file-input" multiple hidden
+               accept=".txt,.md,.markdown,.csv,.tsv,.json,.yaml,.yml,.xml,.html,.htm,.sql,.log,.ini,.toml,.py,.js,.ts,.tsx,.jsx,.java,.c,.h,.cpp,.cs,.go,.rs,.rb,.php,.swift,.kt,.sh,.css,.pdf,.docx,text/*">
+        <span class="muted small">Text, code, CSV, PDF or Word. Drop them here. Nothing is stored.</span>
+        <ul id="file-list" class="file-list" aria-label="Attached files"></ul>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="ask-btn" class="btn btn-primary">Improve my prompt</button>
+        <span class="muted small kbd-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>
+      </div>
+      <p id="prompt-error" class="error" role="alert" hidden></p>
+    </section>
+
+    <!-- Step 2: questions and assumptions -->
+    <section id="step-questions" class="card" aria-labelledby="questions-title" hidden>
+      <div class="step-head">
+        <span class="step-num" aria-hidden="true">2</span>
+        <h2 id="questions-title" class="step-title">A few questions</h2>
+      </div>
+      <p id="stale-questions" class="notice" hidden>
+        Your prompt or files changed. <button type="button" id="reask-btn" class="link">Ask again</button> to update the questions.
+      </p>
+
+      <div id="known-box" class="known" hidden>
+        <span class="label">Understood</span>
+        <ul id="known" class="chips"></ul>
+      </div>
+
+      <div id="facts-box" class="facts" hidden>
+        <span class="label">From your files</span>
+        <ul id="facts"></ul>
+      </div>
+
+      <p id="questions-hint" class="muted">Tap an answer. Skip anything you don't care about.</p>
+      <ol id="questions" class="questions"></ol>
+      <p id="no-questions" class="all-clear" hidden>Your prompt is already clear. Nothing to ask.</p>
+
+      <div id="assumptions-box" class="assumptions" hidden>
+        <h3 class="sub-title">Assumed for you <span class="muted">(tap to change)</span></h3>
+        <ul id="assumptions"></ul>
+      </div>
+
+      <label id="excerpts-toggle" class="toggle" hidden>
+        <input type="checkbox" id="include-excerpts" checked>
+        <span>Put the file excerpts in the prompt <span class="muted">(turn off if you will attach the files yourself)</span></span>
+      </label>
+
+      <div class="actions">
+        <button type="button" id="build-btn" class="btn btn-primary">Build my prompt</button>
+        <span id="answer-summary" class="muted small" aria-live="polite"></span>
+      </div>
+      <p id="questions-error" class="error" role="alert" hidden></p>
+    </section>
+
+    <!-- Step 3: the result -->
+    <section id="step-result" class="card" aria-labelledby="result-title" hidden>
+      <div class="step-head">
+        <span class="step-num" aria-hidden="true">3</span>
+        <h2 id="result-title" class="step-title">Your precise prompt</h2>
+      </div>
+      <p id="stale-result" class="notice" hidden>
+        Your answers changed. <button type="button" id="rebuild-btn" class="link">Rebuild the prompt</button>
+      </p>
+      <p id="result-note" class="notice" hidden></p>
+      <label for="result" class="visually-hidden">Enhanced prompt (you can edit it)</label>
+      <textarea id="result" rows="12" spellcheck="false"></textarea>
+      <p id="attach-note" class="attach-note" hidden></p>
+      <div class="actions">
+        <button type="button" id="copy-btn" class="btn btn-primary">Copy prompt</button>
+        <button type="button" id="restart-btn" class="btn btn-ghost">Start over</button>
+        <span id="copy-status" class="muted small" aria-live="polite"></span>
+      </div>
+      <p class="muted small">Paste it into any AI assistant. You can edit it here first.</p>
+    </section>
+  </main>
+
+  <footer class="site-footer wrap">
+    <p class="muted small">PromptEnhancer never answers your prompt; it only makes it precise. Runs on open models via NVIDIA NIM.
+      <a href="/docs">API</a></p>
+  </footer>
+
+  <template id="question-tpl">
+    <li class="question">
+      <fieldset>
+        <legend class="question-text"></legend>
+        <div class="options" role="group"></div>
+        <div class="custom" hidden>
+          <input type="text" class="custom-input" maxlength="300" placeholder="Your answer">
+        </div>
+      </fieldset>
+    </li>
+  </template>
+</body>
+</html>

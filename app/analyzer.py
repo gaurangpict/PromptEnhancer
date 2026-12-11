@@ -10,12 +10,37 @@ from typing import Any, get_args
 
 from pydantic import ValidationError
 
+from app.agent import gather_context
 from app.config import Settings
 from app.llm import LLMClient, Usage, complete_json
 from app.prompts import analysis_messages
-from app.schemas import Decision, QuestionsResponse, RawAnalysis, TaskType
+from app.schemas import Decision, FileContext, QuestionsResponse, RawAnalysis, RefFile, TaskType
 
 TASK_TYPES: tuple[str, ...] = get_args(TaskType)
+
+# Added to every analysis by code, not by the model. Filler around the answer is
+# the main reason answers are long, so we always cut it, but as a visible
+# assumption the user can flip, never a hidden rule.
+NO_FILLER = Decision(
+    id="no_filler",
+    dimension="length",
+    impact=3,
+    confidence=5,
+    question="Skip filler around the answer (preamble, recap, offers to help)?",
+    kind="yesno",
+    options=[
+        {
+            "label": "Yes",
+            "effect": "Reply with only what was asked for: no preamble before it, no recap "
+            "after it, and no offers of further help.",
+        },
+        {
+            "label": "No",
+            "effect": "A short introduction or closing summary around the answer is fine.",
+        },
+    ],
+    default=0,
+)
 
 
 @dataclass
@@ -28,6 +53,8 @@ class Analysis:
     # Why decisions were dropped or demoted. Useful in evals and for tuning.
     issues: list[str] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
+    context: FileContext | None = None  # what was taken from reference files
+    trace: list[str] = field(default_factory=list)  # how the files were read
 
     def to_response(self) -> QuestionsResponse:
         return QuestionsResponse(
@@ -35,21 +62,37 @@ class Analysis:
             known=self.known,
             questions=self.questions,
             assumptions=self.assumptions,
+            context=self.context,
         )
 
 
-async def analyze(prompt: str, llm: LLMClient, settings: Settings) -> Analysis:
-    raw, usage = await complete_json(
+async def analyze(
+    prompt: str, llm: LLMClient, settings: Settings, files: list[RefFile] | None = None
+) -> Analysis:
+    usage = Usage()
+    issues: list[str] = []
+    context: FileContext | None = None
+    trace: list[str] = []
+    if files:
+        found = await gather_context(prompt, files, llm, settings)
+        context, trace = found.context, found.trace
+        usage.add(found.usage)
+        issues += found.issues
+
+    raw, analysis_usage = await complete_json(
         llm,
-        analysis_messages(prompt),
+        analysis_messages(prompt, context),
         RawAnalysis,
         model=settings.question_model,
         temperature=0.2,
         max_tokens=3000,
     )
-    decisions, issues = parse_decisions(raw.gaps)
+    usage.add(analysis_usage)
+    decisions, invalid = parse_decisions(raw.gaps)
     decisions, dropped = drop_useless(decisions)
     questions, assumptions, ignored, demoted = select(decisions, settings)
+    if not any(d.id == NO_FILLER.id for d in decisions):
+        assumptions.append(NO_FILLER.model_copy(deep=True))
 
     task_type = raw.task_type.strip().lower()
     return Analysis(
@@ -58,8 +101,10 @@ async def analyze(prompt: str, llm: LLMClient, settings: Settings) -> Analysis:
         questions=questions,
         assumptions=assumptions,
         ignored=ignored,
-        issues=issues + dropped + demoted,
+        issues=issues + invalid + dropped + demoted,
         usage=usage,
+        context=context,
+        trace=trace,
     )
 
 
