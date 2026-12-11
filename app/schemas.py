@@ -91,3 +91,71 @@ class QuestionsResponse(BaseModel):
     known: list[str]
     questions: list[Decision]  # ask the user, most valuable first
     assumptions: list[Decision]  # decided automatically, shown so the user can flip them
+
+
+# --- Enhancer --------------------------------------------------------------------
+
+Mode = Literal["rewrite", "quick"]
+Layout = Literal["paragraph", "sections", "xml"]
+
+
+class RawEnhanced(BaseModel):
+    """The writer model's reply."""
+
+    prompt: str = Field(min_length=1)
+
+
+class EnhanceRequest(BaseModel):
+    prompt: str
+    # The questions and assumptions from /api/questions, sent back as they were.
+    # The server keeps no state, so the client owns them. May be empty: then the
+    # prompt is only restructured, with nothing added.
+    decisions: list[Decision] = Field(default_factory=list)
+    # Decision id -> chosen option index. null means "Doesn't matter": no
+    # instruction is added for it. A decision left out uses its default.
+    answers: dict[str, int | None] = Field(default_factory=dict)
+    # rewrite: one LLM call writes a natural prompt. quick: no LLM call, the
+    # instructions are appended to the prompt as they are.
+    mode: Mode = "rewrite"
+    layout: Layout = "paragraph"
+
+    @field_validator("prompt")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("prompt must not be empty")
+        return v
+
+    @model_validator(mode="after")
+    def _check_answers(self) -> "EnhanceRequest":
+        by_id = {d.id: d for d in self.decisions}
+        if len(by_id) < len(self.decisions):
+            raise ValueError("decision ids must be unique")
+        for key, choice in self.answers.items():
+            if key not in by_id:
+                raise ValueError(f"answer for unknown decision '{key}'")
+            if choice is not None and not 0 <= choice < len(by_id[key].options):
+                raise ValueError(f"answer {choice} is not a valid option for '{key}'")
+        return self
+
+
+class AppliedEffect(BaseModel):
+    id: str
+    question: str
+    label: str
+    effect: str
+    # answer: the user picked it. default: an assumption or unanswered question.
+    source: Literal["answer", "default"]
+
+
+class EnhanceResponse(BaseModel):
+    enhanced: str
+    mode: Mode
+    layout: Layout
+    applied: list[AppliedEffect]  # every instruction the final prompt carries
+    left_open: list[str]  # questions answered "Doesn't matter"
+    # Instructions the writer model dropped; they were added back at the end.
+    restored: list[str]
+    original_words: int
+    enhanced_words: int

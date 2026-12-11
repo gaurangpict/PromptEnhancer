@@ -14,12 +14,16 @@ class Settings(BaseSettings):
     nim_base_url: str = "https://integrate.api.nvidia.com/v1"
     # Model names change on build.nvidia.com from time to time; override in .env.
     question_model: str = "meta/llama-3.3-70b-instruct"
+    # Writes the final prompt. Empty means: use question_model.
+    enhance_model: str = ""
     # Evals only: a different, stronger model grades the output (see evals/).
     judge_model: str = "meta/llama-3.1-405b-instruct"
     request_timeout_s: float = 60.0
 
     # --- Input limits -------------------------------------------------------
     max_prompt_chars: int = 4000
+    # Most decisions (questions + assumptions) accepted by /api/enhance.
+    max_decisions: int = 20
 
     # --- Question selection (see docs/question-design.md) --------------------
     max_questions: int = Field(5, ge=0)
@@ -32,6 +36,11 @@ class Settings(BaseSettings):
     # --- Question phrasing checks --------------------------------------------
     max_question_words: int = 15
     max_question_chars: int = 110
+
+    @property
+    def writer_model(self) -> str:
+        """The model that writes the enhanced prompt."""
+        return self.enhance_model.strip() or self.question_model
 
 
 @lru_cache
