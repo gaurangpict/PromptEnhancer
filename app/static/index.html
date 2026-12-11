@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Answer a few one-tap questions and turn a rough prompt into a precise one." />
+    <title>PromptEnhancer</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b5bd6'/%3E%3Cpath d='M16 6l2.4 6.6L25 15l-6.6 2.4L16 24l-2.4-6.6L7 15l6.6-2.4z' fill='white'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/static/app.css" />
+    <script>
+      // Set the theme before the page paints, so it never flashes.
+      try {
+        const t = localStorage.getItem("pe.theme");
+        if (t) document.documentElement.dataset.theme = t;
+      } catch (_) {}
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#prompt">Skip to the prompt</a>
+
+    <header class="topbar">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" />
+          <path d="M16 6l2.4 6.6L25 15l-6.6 2.4L16 24l-2.4-6.6L7 15l6.6-2.4z" />
+        </svg>
+        <span>PromptEnhancer</span>
+      </div>
+      <div class="status" id="status" title="Server status">
+        <span class="dot"></span><span id="status-text">Checking…</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="history-btn" class="icon-btn" type="button" aria-controls="history" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v4l3 2M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
+          <span class="label">History</span>
+          <span id="history-count" class="badge" hidden></span>
+        </button>
+        <button id="theme-btn" class="icon-btn" type="button" aria-label="Switch light or dark theme">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="intro">
+        <h1>Better prompts, shorter answers.</h1>
+        <p>
+          Paste a rough prompt. Answer a few one-tap questions about what it leaves open, and get a precise
+          prompt with <strong>no hidden assumptions</strong>.
+        </p>
+      </section>
+
+      <!-- Step 1: the prompt -->
+      <section class="card" id="step-prompt" aria-labelledby="h-prompt">
+        <div class="card-head">
+          <span class="step">1</span>
+          <h2 id="h-prompt">Your prompt</h2>
+        </div>
+        <label class="sr-only" for="prompt">Your prompt</label>
+        <textarea
+          id="prompt"
+          rows="4"
+          spellcheck="true"
+          placeholder="e.g. write an email to my boss about leave"
+        ></textarea>
+        <div class="row between">
+          <div class="examples" id="examples" aria-label="Example prompts">
+            <span class="muted">Try:</span>
+          </div>
+          <span id="counter" class="counter muted" aria-live="polite">0 / 4000</span>
+        </div>
+
+        <div class="settings">
+          <div class="setting">
+            <span class="setting-label" id="mode-label">How to write it</span>
+            <div class="seg" role="radiogroup" aria-labelledby="mode-label" id="mode-seg">
+              <button type="button" role="radio" data-value="rewrite" title="One AI call writes a natural, well-structured prompt">
+                AI rewrite
+              </button>
+              <button type="button" role="radio" data-value="quick" title="Adds your choices to the prompt as they are. Instant, uses no quota">
+                Quick, no AI
+              </button>
+            </div>
+          </div>
+          <div class="setting">
+            <span class="setting-label" id="layout-label">Layout</span>
+            <div class="seg" role="radiogroup" aria-labelledby="layout-label" id="layout-seg">
+              <button type="button" role="radio" data-value="paragraph" title="Natural prose, the way a person would ask">Paragraph</button>
+              <button type="button" role="radio" data-value="sections" title="Markdown headings: Task, Context, Requirements, Output format">Sections</button>
+              <button type="button" role="radio" data-value="xml" title="XML tags, which models like Claude follow well">XML tags</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="row actions">
+          <button id="ask-btn" class="btn primary" type="button">
+            <span class="btn-text">Ask me questions</span>
+            <kbd class="kbd" aria-hidden="true">Ctrl ↵</kbd>
+          </button>
+          <button id="skip-btn" class="btn" type="button"><span class="btn-text">Enhance without questions</span></button>
+        </div>
+      </section>
+
+      <!-- Step 2: questions -->
+      <section class="card" id="step-questions" aria-labelledby="h-questions" hidden>
+        <div class="card-head">
+          <span class="step">2</span>
+          <h2 id="h-questions">A few quick questions</h2>
+          <span class="tag" id="task-type"></span>
+        </div>
+
+        <div id="stale" class="note warn" hidden>
+          Your prompt changed since these questions were asked.
+          <button type="button" class="link-btn" id="reask-btn">Ask again</button>
+        </div>
+
+        <div id="known" class="known" hidden></div>
+        <div id="questions" class="questions"></div>
+        <p id="no-questions" class="muted" hidden>
+          Your prompt is already clear. Nothing important is left open.
+        </p>
+
+        <details id="assumptions-box" class="assumptions" hidden>
+          <summary>
+            Assumed for you <span class="pill" id="assumption-count"></span>
+            <span class="muted">tap to change</span>
+          </summary>
+          <div id="assumptions" class="questions compact"></div>
+        </details>
+
+        <div class="row actions">
+          <button id="enhance-btn" class="btn primary" type="button">
+            <span class="btn-text">Enhance prompt</span>
+            <kbd class="kbd" aria-hidden="true">Ctrl ↵</kbd>
+          </button>
+          <button id="reset-answers" class="btn ghost" type="button">Reset to suggestions</button>
+        </div>
+      </section>
+
+      <!-- Step 3: result -->
+      <section class="card" id="step-result" aria-labelledby="h-result" hidden>
+        <div class="card-head">
+          <span class="step">3</span>
+          <h2 id="h-result">Enhanced prompt</h2>
+          <div class="tabs" role="tablist" aria-label="Result view">
+            <button type="button" role="tab" id="tab-result" aria-selected="true" aria-controls="result-view">Result</button>
+            <button type="button" role="tab" id="tab-compare" aria-selected="false" aria-controls="compare-view">Compare</button>
+          </div>
+        </div>
+
+        <div id="stats" class="stats"></div>
+        <div id="restored-note" class="note" hidden></div>
+
+        <div id="result-view" role="tabpanel" aria-labelledby="tab-result">
+          <pre id="result" class="result" tabindex="0"></pre>
+        </div>
+        <div id="compare-view" class="compare" role="tabpanel" aria-labelledby="tab-compare" hidden>
+          <div>
+            <h3>Before</h3>
+            <pre id="before" class="result"></pre>
+          </div>
+          <div>
+            <h3>After <span class="muted legend"><mark>new</mark> words highlighted</span></h3>
+            <pre id="after" class="result"></pre>
+          </div>
+        </div>
+
+        <details id="applied-box" class="applied">
+          <summary>What went into it <span class="pill" id="applied-count"></span></summary>
+          <ul id="applied"></ul>
+        </details>
+
+        <div class="row actions wrap">
+          <button id="copy-btn" class="btn primary" type="button">Copy</button>
+          <button id="download-btn" class="btn" type="button">Download .md</button>
+          <button id="chatgpt-btn" class="btn" type="button">Open in ChatGPT</button>
+          <button id="claude-btn" class="btn" type="button">Open in Claude</button>
+          <button id="regen-btn" class="btn ghost" type="button"><span class="btn-text">Regenerate</span></button>
+          <button id="restart-btn" class="btn ghost" type="button">Start over</button>
+        </div>
+      </section>
+
+      <footer class="foot muted">
+        Runs on open models via NVIDIA NIM. Your history stays in this browser.
+        <a href="/docs">API docs</a>
+      </footer>
+    </main>
+
+    <!-- History drawer -->
+    <div id="scrim" class="scrim" hidden></div>
+    <aside id="history" class="drawer" aria-labelledby="h-history" hidden>
+      <div class="drawer-head">
+        <h2 id="h-history">History</h2>
+        <button id="history-close" class="icon-btn" type="button" aria-label="Close history">✕</button>
+      </div>
+      <input id="history-search" class="search" type="search" placeholder="Search your prompts" aria-label="Search history" />
+      <ul id="history-list" class="history-list"></ul>
+      <p id="history-empty" class="muted">Prompts you enhance show up here.</p>
+      <button id="history-clear" class="btn ghost danger" type="button">Clear history</button>
+    </aside>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

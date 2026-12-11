@@ -1,6 +1,6 @@
 [project]
 name = "promptenhancer"
-version = "0.1.0"
+version = "0.2.0"
 description = "Asks a few one-tap questions, then turns a rough prompt into a precise one."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,6 +26,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
